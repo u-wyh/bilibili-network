@@ -2,6 +2,9 @@
 set -euo pipefail
 
 app_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+if [[ ! -f "$app_dir/app/main.py" ]]; then
+    app_dir="$(cd -- "$app_dir/../.." && pwd)"
+fi
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bilibili-network"
 python="$data_dir/linux-app-venv/bin/python"
 

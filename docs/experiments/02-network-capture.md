@@ -1,6 +1,6 @@
 # 02 · B 站单分 P 下载抓包
 
-2026-11-18 在 Ubuntu 24.04.4 LTS 虚拟机上重跑 [实验 01](../README.md)，匿名下载《Big Buck Bunny》P1（`BV1Fb4111732`，CID `76837127`）。沿用 `yt-dlp` 2026.10.26 的 `30015+30216`，从空目录开始，日志记录了两路下载进度和合并。成品经 `ffprobe` 确认有 H.264 640×360 视频和 AAC 48 kHz、6 声道音频，共 36,881,744 字节。视频及原始记录位于 Ubuntu 的 `~/Downloads/bilibili-network/02-network-capture-20261118-180947-LMrza6/`。
+2026-11-18 在 Ubuntu 24.04.4 LTS 虚拟机上重跑 [实验 01](01-manual-download.md)，匿名下载《Big Buck Bunny》P1（`BV1Fb4111732`，CID `76837127`）。沿用 `yt-dlp` 2026.10.26 的 `30015+30216`，从空目录开始，日志记录了两路下载进度和合并。成品经 `ffprobe` 确认有 H.264 640×360 视频和 AAC 48 kHz、6 声道音频，共 36,881,744 字节。视频及原始记录位于 Ubuntu 的 `~/Downloads/bilibili-network/02-network-capture-20261118-180947-LMrza6/`。
 
 `ip -4 route get 10.0.2.2` 指向 `enp0s3`，源地址为 `10.0.2.15`。实验保留虚拟机现有的 HTTP 代理环境，HTTPS 请求通过 `10.0.2.2:10808` 发出。普通用户直接抓包遇到权限错误，本次用共享 Ubuntu 网络命名空间的 Docker 容器运行系统的 `tcpdump` 4.99.4，仅授予 `NET_RAW`，并用 `-p` 关闭混杂模式。[Docker host 网络文档](https://docs.docker.com/engine/network/drivers/host/)
 

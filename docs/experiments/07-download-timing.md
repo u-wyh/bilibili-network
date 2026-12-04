@@ -24,8 +24,8 @@ $list = Join-Path $run 'videos.txt'
 $out = Join-Path $run 'Windows MP4'
 @('invalid-first','BV1Fb4111732 1','BV1Fb4111732','BV1Fb4111732 2147483648') |
     Set-Content -LiteralPath $list -Encoding UTF8
-powershell.exe -NoProfile -File .\download-bilibili.ps1 -ListPath $list -OutputDirectory $out
-.\download-bilibili.ps1 BV1Fb4111732 -OutputDirectory $out
+powershell.exe -NoProfile -File .\scripts\download\download-bilibili.ps1 -ListPath $list -OutputDirectory $out
+.\scripts\download\download-bilibili.ps1 BV1Fb4111732 -OutputDirectory $out
 Get-FileHash -LiteralPath (Join-Path $out 'BV1Fb4111732_p1.mp4') -Algorithm SHA256
 ```
 
@@ -47,7 +47,7 @@ Get-FileHash -LiteralPath (Join-Path $out 'BV1Fb4111732_p1.mp4') -Algorithm SHA2
 
 ## 复现路径测速
 
-先按 [Windows 下载步骤](../README.md#windows-快速开始) 得到同一轮的 Windows 和 Ubuntu MP4。把 `$remoteFile` 设为 Ubuntu 脚本打印的成品绝对路径，把 `$localFile` 设为已经取回的本地文件。测速会使用已验证的 Ubuntu 主机密钥。以下例子沿用此次实验的 SSH 用户和端口。
+先按 [Windows 下载步骤](../command-line.md#windows-快速开始) 得到同一轮的 Windows 和 Ubuntu MP4。把 `$remoteFile` 设为 Ubuntu 脚本打印的成品绝对路径，把 `$localFile` 设为已经取回的本地文件。测速会使用已验证的 Ubuntu 主机密钥。以下例子沿用此次实验的 SSH 用户和端口。
 
 ```powershell
 $remoteFile = '/home/wyh/Downloads/bilibili-network/windows-8c0d926a2bc94c58b698b812292e8916/BV1Fb4111732_p1.mp4'

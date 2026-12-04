@@ -5,13 +5,13 @@
 Windows 需要 Python 3.10+、`py` 启动器和 WebView2 运行时。在仓库根目录运行：
 
 ```powershell
-.\Bilibili-Download.cmd
+.\scripts\desktop\Bilibili-Download.cmd
 ```
 
 Linux 需要 Python 3.10+ 和 venv，有图形桌面的 Linux x64 环境可运行：
 
 ```bash
-bash ./Bilibili-Download.sh
+bash ./scripts/desktop/Bilibili-Download.sh
 ```
 
 两个入口会在用户目录建立独立虚拟环境。Linux 源码入口的系统 Python 需要可用的 `ensurepip`，预览版归档包含 pip 启动依赖。

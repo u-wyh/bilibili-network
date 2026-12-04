@@ -71,10 +71,10 @@ target="$output_dir/$filename"
 tools_dir="$HOME/.local/share/bilibili-network"
 yt_dlp=$(command -v yt-dlp || true)
 yt_dlp=${yt_dlp:-"$tools_dir/venv/bin/yt-dlp"}
-[[ -x $yt_dlp ]] || fail '缺少 yt-dlp。请按 README 安装，或将可执行文件加入 PATH。'
+[[ -x $yt_dlp ]] || fail '缺少 yt-dlp。请按命令行下载指南安装，或将可执行文件加入 PATH。'
 ffmpeg=$(command -v ffmpeg || true)
 ffmpeg=${ffmpeg:-"$tools_dir/bin/ffmpeg"}
-[[ -x $ffmpeg ]] || fail '缺少 FFmpeg，请运行 sudo apt install ffmpeg 或按 README 准备静态构建。'
+[[ -x $ffmpeg ]] || fail '缺少 FFmpeg，请运行 sudo apt install ffmpeg 或按命令行下载指南准备静态构建。'
 
 mkdir -p -- "$output_dir" || fail "无法创建输出目录：$output_dir"
 staging=$(mktemp -d -- "$output_dir/.bilibili-download.XXXXXX") || fail "无法在输出目录创建临时目录：$output_dir"

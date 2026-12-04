@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "APP_ROOT=%~dp0app"
+set "APP_ROOT=%~dp0..\..\app"
 set "APP_VENV=%LOCALAPPDATA%\bilibili-network\app-venv"
 set "PYTHON=%APP_VENV%\Scripts\python.exe"
 set "PYTHONW=%APP_VENV%\Scripts\pythonw.exe"

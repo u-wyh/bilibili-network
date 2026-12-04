@@ -1,1 +1,10 @@
-/app/__pycache__/
+__pycache__/
+/papers/word-drafts/
+/papers/*.aux
+/papers/*.log
+/papers/*.out
+/papers/*.synctex.gz
+/papers/*.xdv
+/papers/*.toc
+/papers/*.fls
+/papers/*.fdb_latexmk

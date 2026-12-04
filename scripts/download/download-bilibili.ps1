@@ -47,7 +47,8 @@ function Invoke-BilibiliDownload {
     $runId = [guid]::NewGuid().ToString('N')
     $remoteDir = "Downloads/bilibili-network/windows-$runId"
     # Only validated BV/part values and the generated directory enter the remote command.
-    $remoteCommand = 'bash -c ''TIMEFORMAT=Ubuntu\ download\ and\ merge:\ %3R\ s; {{ time ~/bilibili-network/download-bilibili.sh --part {0} --output ~/{1} {2}; }} 2>&1''' -f $VideoPart, $remoteDir, $VideoId
+    $downloadArguments = "--part $VideoPart --output ~/$remoteDir $VideoId"
+    $remoteCommand = 'bash -c ''TIMEFORMAT=Ubuntu\ download\ and\ merge:\ %3R\ s; if [[ -f ~/bilibili-network/scripts/download/download-bilibili.sh ]]; then time bash ~/bilibili-network/scripts/download/download-bilibili.sh {0}; else time bash ~/bilibili-network/download-bilibili.sh {0}; fi 2>&1''' -f $downloadArguments
     & ssh.exe ubuntu $remoteCommand | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Ubuntu download failed for $VideoId P$VideoPart (ssh exit code $LASTEXITCODE). See the ssh and downloader output above."

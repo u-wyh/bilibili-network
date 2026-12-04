@@ -1,0 +1,300 @@
+% !TeX program = xelatex
+% Build: xelatex <file>.tex twice, or tectonic <file>.tex
+\documentclass[UTF8,a4paper,zihao=-4,fontset=fandol]{ctexart}
+
+\usepackage[left=25.5mm,right=25.5mm,top=24mm,bottom=23mm,footskip=12mm]{geometry}
+\usepackage{booktabs,tabularx,array,caption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks,unicode]{hyperref}
+
+% The arphic-ttf package supplies this embedded Chinese TrueType font.
+\setCJKmainfont[AutoFakeBold=2]{gbsn00lp.ttf}
+\setCJKfamilyfont{zhhei}[FakeBold=1.8,AutoFakeBold=2]{gbsn00lp.ttf}
+\setCJKsansfont[AutoFakeBold=2]{gbsn00lp.ttf}
+\setCJKmonofont{gbsn00lp.ttf}
+\XeTeXgenerateactualtext=1
+
+\definecolor{InkBlue}{HTML}{31536D}
+\definecolor{PaleBlue}{HTML}{E3EBF1}
+\definecolor{GridGray}{HTML}{CBD4DB}
+\renewcommand{\tablename}{表}
+\renewcommand{\figurename}{图}
+\renewcommand{\refname}{参考文献}
+\captionsetup{hypcap=false,font=small,labelfont=bf,textfont=bf,labelsep=quad,skip=6pt}
+\ctexset{
+  section = {format=\heiti\large\bfseries,beforeskip=10pt,afterskip=5pt,aftername=\quad},
+  subsection = {format=\heiti\normalsize\bfseries,beforeskip=7pt,afterskip=4pt,aftername=\quad}
+}
+\newcolumntype{Y}[1]{>{\hsize=#1\hsize\linewidth=\hsize\centering\arraybackslash}X}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{3pt plus 1pt}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.30}
+\linespread{1.16}
+\setlength{\emergencystretch}{2em}
+\raggedbottom
+\pagestyle{plain}
+
+\hypersetup{pdftitle={B 站浏览与缓存工具的设计与实现}}
+
+\begin{document}
+
+\begin{center}
+  \vspace*{5mm}
+  {\heiti\bfseries\zihao{2} B 站浏览与缓存工具的设计与实现\par}
+  \vspace{5pt}
+  {\fontsize{12.5pt}{16pt}\selectfont\bfseries Design and Implementation of a Bilibili Browsing and Caching Tool\par}
+  \vspace{8pt}
+  {\small 作者\enspace\rule{38mm}{0.35pt}\qquad 单位\enspace\rule{38mm}{0.35pt}\par}
+  \vspace{5pt}
+\end{center}
+
+\begingroup\small
+
+\noindent\textbf{摘\quad 要}\quad B 站浏览与缓存是一款在 Windows 和 Linux 上运行的桌面应用，可将用户选中的视频保存为 MP4，并维护可播放、可删除的本地缓存列表。本文依据项目源码追踪一次缓存任务，从浏览器中的视频标识和会话提取开始，经选集归一化、串行调度与子进程通信，进入媒体格式选择、音视频合并、成品发布及 SQLite 登记。项目使用 PySide6 构建界面，调用 yt-dlp 和 FFmpeg 处理媒体，在应用代码中实现会话交接、队列状态和文件提交。Windows 离线验证覆盖标识解析、选集去重、子进程结果回传、临时文件清理、索引重读和会话存储。文中也说明独立的 Ubuntu 命令行下载路径及其与断点续传实验的关系。\par
+
+\noindent\textbf{关键词}\quad 桌面应用，视频缓存，任务队列，进程间通信，SQLite\par
+
+\noindent\textbf{Abstract}\quad This paper describes the implementation of a Bilibili browsing and caching application for Windows and Linux. It traces a cache request from video selection and session capture through serial scheduling, subprocess communication, media format selection, MP4 publication, and SQLite indexing. The application uses PySide6 for the interface and delegates media retrieval and multiplexing to yt-dlp and FFmpeg. Local Windows checks validate selected code paths using fixture responses and simulated media output. The paper also documents the separate Ubuntu command-line workflow and its relationship to the HTTP range-resumption experiment.\par
+
+\noindent\textbf{Keywords}\quad desktop application, video caching, task queue, interprocess communication, SQLite\par
+
+\endgroup
+
+\section{系统范围与实现思路}
+
+系统围绕三个对象组织缓存操作。视频引用标识用户所选的资源，任务记录视频引用和执行选项，缓存索引记录最终 MP4 的路径与标题。三者依次由浏览界面、任务队列和本地缓存列表接管。桌面版在本机完成上述流程。命令行工具还支持从 Windows 调用 Ubuntu 下载并取回成品，两条入口的实现见第 6 节。
+
+本文以源码提交 1a637ea 中可定位的应用模块为依据~\cite{ref1}，结合 2026 年 11 月 23 日的 Windows 离线检查和仓库的命令行验收记录。正文从一次按钮点击出发，说明每步接收的数据、负责的函数和失败时可观察到的结果。
+
+\newpage
+
+\section{浏览选集与账号会话}
+
+\subsection{从页面定位到下载对象}
+
+主浏览区由 QWebEngineView 和 BiliPage 组成。BiliPage 对顶层地址检查 HTTPS、端口和站点，并拦截用户点击的具体视频链接。默认点击进入预览。开启点击卡片直接缓存后，信号进入 select\_and\_enqueue，更新当前选择并调用 queue\_video。按下「缓存当前视频」则经过 with\_video\_url 和 enqueue。Windows 预览有自己的 WebView2 用户数据目录，按钮动作可从预览读取 location.href，并在约 1.5 秒的回退等待后使用已有选择。若回调时页面状态已切换，应用提示重新点击~\cite{ref1}。
+
+video\_reference 把普通 BV 号转换成 (BV, 1)，把视频链接中的 p 转换成正整数分 P，把番剧单集链接转换成 (ep 编号, 1)。video\_url 用同一表示重建规范播放地址。队列和选集窗口使用这些字段定位媒体，网页搜索地址和未识别的地址保留在浏览流程中。
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\captionof{table}{视频引用与选集来源}
+\small
+\begin{tabularx}{\linewidth}{@{}Y{0.585}Y{0.774}Y{1.642}@{}}
+\toprule
+  \textbf{类型} & \textbf{内部表示} & \textbf{选集生成方式} \\
+\midrule
+  普通多分 P & (BV, 分 P) & 从 pages 读取分 P，多个分 P 时优先采用 \\
+  UGC 合集 & (子视频 BV, 分 P) & 遍历合集各分组，按 BV 与分 P 去重 \\
+  番剧单集 & (ep 编号, 1) & 读取正片及分组的单集列表，按 ep 编号去重 \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+
+选集窗口按返回顺序生成复选项。区间输入使用从 1 开始的列表序号，代码将其转换为从 0 开始的半开区间。提交时逐项读取选中状态，因此入队顺序与列表一致。
+
+\subsection{会话捕获与本机保存}
+
+登录由内置网页完成。应用监听浏览 Cookie 存储的变化，只接收 bilibili.com 上许可名单内的会话字段。BrowserSession 将未过期且含 SESSDATA 的会话复制进 CookieJar，调用账号接口判断登录状态和大会员状态。账号验证结果带递增序号，界面据此忽略迟到的旧结果。
+
+Windows 将会话 JSON 交给当前用户的 DPAPI 保护，再用同目录临时文件替换会话文件。Linux 通过 Secret Service 保存记录，密钥环锁定时界面提示本轮登录可用。缓存线程所用凭据来自主浏览器的会话副本。Windows 预览页单独管理网页状态。
+
+\newpage
+
+\section{任务调度与进程通信}
+
+\subsection{串行队列}
+
+queue\_video 创建不可变 Job，包含视频标识、分 P、画质、目标目录和是否使用登录模式。scheduled 集合按该五元组去重，pending 双端队列保存任务和对应的界面项。start\_next 仅在 active 为空时从队首取一条任务。账号模式随任务入队，实际 Cookie 副本在任务启动时从当前会话取得。
+
+窗口线程通过 Python 后台线程发起实际工作，在收到 Qt 信号后再更新控件~\cite{ref1,ref2}。每条下载完成或失败都进入 finish\_job，更新条目后从 scheduled 移除任务、清空 active 并拉取下一条。选集和账号查询也使用各自的后台线程，因此下载串行约束只作用于下载队列。
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=GridGray, fill=PaleBlue, rounded corners=2pt,
+              minimum width=3.60cm, minimum height=1.46cm,
+              text width=3.40cm, align=center, inner sep=2pt},
+  flow/.style={-{Latex[length=2.1mm]},thick,draw=InkBlue},
+  tag/.style={font=\footnotesize,align=center,text=InkBlue}
+]
+  \node[box] (ui) at (0,0) {\heiti 界面线程\\[-1pt]
+    \texttt{\footnotesize main.py}\\[-1pt]\footnotesize 选集、排队、更新窗口};
+  \node[box] (thread) at (3.95,0) {\heiti 后台线程\\[-1pt]
+    \texttt{\footnotesize cache\_worker.py}\\[-1pt]\footnotesize 写入请求、读取事件};
+  \node[box] (worker) at (7.90,0) {\heiti 工作子进程\\[-1pt]
+    \texttt{\footnotesize bilibili.py}\\[-1pt]\footnotesize 验证会话、提取、合并};
+  \node[box] (file) at (11.85,0) {\heiti 文件与索引\\[-1pt]
+    \texttt{\footnotesize cache\_library.py}\\[-1pt]\footnotesize MP4 与 SQLite};
+  \draw[flow] (ui) -- (thread);
+  \draw[flow] (thread) -- (worker);
+  \draw[flow] (worker) -- (file);
+  \draw[flow] (worker.south) -- ++(0,-0.43) -| (ui.south);
+  \node[tag] at (3.95,-1.57) {标题、进度与结果经工作线程转为 Qt 信号};
+  \node[tag] at (11.85,-1.57) {子进程写成品\\界面收到结果后更新索引};
+\end{tikzpicture}
+\captionof{figure}{桌面缓存的执行与回传路径}
+\end{minipage}
+\end{center}
+
+\subsection{子进程消息与结束条件}
+
+cache\_worker.run\_worker 用当前 Python 启动工作子进程，Windows 从同一目录选择 python.exe。父进程把请求对象写入标准输入后关闭管道。子进程读入 JSON，根据 action 选择下载、选集或账号查询，并将每条事件作为一行 JSON 写回。允许名单内的 Cookie 随请求走标准输入。下面两条消息示意一次匿名下载及其成功结果。
+
+\begingroup\small
+\begin{verbatim}
+{"action":"download","bvid":"BV1Fb4111732","part":1,"quality":"720",
+ "folder":"C:/Cache","account":false,"cookies":[]}
+["result","C:\\Cache\\BV1Fb4111732_p1_720p.mp4",true]
+\end{verbatim}
+\endgroup
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\captionof{table}{下载任务的主要回传事件}
+\small
+\begin{tabularx}{\linewidth}{@{}Y{0.604}Y{0.943}Y{1.453}@{}}
+\toprule
+  \textbf{事件} & \textbf{载荷} & \textbf{父进程处理} \\
+\midrule
+  title / progress & 标题或百分比与描述 & 发 Qt 信号，刷新任务条目和状态 \\
+  result & 成品路径与是否新建 & 展示已缓存或已有缓存，并登记路径 \\
+  error & 可显示的错误信息 & 标记当前任务失败，再处理下一条 \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+
+{\small\noindent 父进程同时检查退出状态和结果是否存在。工作进程异常退场或未发 result 时，任务进入失败分支。\par}
+
+\newpage
+
+\section{媒体处理与成品发布}
+
+\subsection{播放信息与画质选择}
+
+bilibili.download 先用视频引用生成播放地址，并根据分 P、画质和自动画质的账号模式计算目标文件名。普通 BV 视频交给 yt-dlp 的常规提取器。番剧使用仓库的 BiliWebEpisodeIE 读取网页播放响应。代码检查可用正片、试看及受保护流等状态，将允许保存的流交给 yt-dlp 选择~\cite{ref1,ref3}。
+
+格式优先选 MP4 视频流与 M4A 音频流，其次选带音频的 MP4。手动选择 720p 等画质时，视频高度需匹配对应值。自动画质使用库的格式排序，并传入分辨率和 H.264 排序偏好。分离的音轨和画面由 FFmpeg 封装为 MP4。以下是手动选择 720p 时传给 yt-dlp 的格式表达式。
+
+\begingroup\small
+\begin{verbatim}
+bv[ext=mp4][height=720]+ba[ext=m4a]/b[ext=mp4][height=720]
+\end{verbatim}
+\endgroup
+
+{\small\noindent 程序把画质缺失、登录失效、网络异常等错误转换成队列中的提示。\par}
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\captionof{table}{目标文件名示例}
+\small
+\begin{tabularx}{\linewidth}{@{}Y{0.893}Y{1.107}@{}}
+\toprule
+  \textbf{输入与选项} & \textbf{成品文件名} \\
+\midrule
+  普通视频 P1，手动 720p & \texttt{\footnotesize BV1Fb4111732\_p1\_720p.mp4} \\
+  普通视频 P1，匿名自动画质 & \texttt{\footnotesize BV1Fb4111732\_p1\_auto-guest.mp4} \\
+  番剧单集 ep42，账号自动画质 & \texttt{\footnotesize ep42\_auto-account.mp4} \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+
+{\small\noindent 手动画质的文件名只含高度，自动画质区分匿名和账号模式。文件命名未纳入账号标识，因此登录账号切换后，同目录中的同名成品仍会被复用。\par}
+
+\subsection{临时文件与提交顺序}
+
+若目标文件已存在，下载模块直接返回原路径和 saved=False。其余任务在目标目录中创建临时子目录，要求 yt-dlp 输出 video.mp4。结束时检查文件存在且大小非零，再在 Windows 以 rename 发布，在 Linux 以硬链接创建最终名字。若提交时目标已被其他操作创建，则保留已有成品。临时目录作用域结束后清理中间文件。
+
+进度回调按当前下载的媒体流计算百分比。视频流达到 100\% 后还可能有下一条流或封装阶段。界面收到包含路径的最终消息后，才显示已缓存或已有缓存。当前检查确认有非空输出，媒体是否可解码由外部验收另行检查。
+
+\newpage
+
+\section{本地管理与数据一致性}
+
+\subsection{索引写入与删除流程}
+
+finish\_job 收到成品路径后调用 CacheLibrary.add。索引仅保存文件的绝对路径、标题和入库时间。add 先确认文件存在且扩展名为 .mp4，再按路径执行 SQLite UPSERT。路径冲突时只更新标题，因此重新入库沿用原有入库时间~\cite{ref1,ref4}。
+
+\begingroup\small
+\begin{verbatim}
+CREATE TABLE cache (
+  path TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+\end{verbatim}
+\endgroup
+
+应用启动和刷新列表时按入库时间倒序读取索引，过滤已不在磁盘上的路径。删除需用户确认。CacheLibrary.remove 检查路径在索引内、路径未发生重定向，随后删除文件，再删除数据库行。界面据此更新缓存列表及相应队列条目。
+
+媒体发布和索引提交发生在两个阶段。若 MP4 已保存而数据库写入失败，成品路径仍记录在队列项的数据中，界面提示列表更新失败。再次请求同一目标可复用现有文件，并重试登记。若文件先被手动移走，刷新时会隐藏缺失条目。
+
+\section{命令行与跨平台入口}
+
+\subsection{Windows 与 Ubuntu 的命令行路径}
+
+PowerShell 入口通过 ssh ubuntu 调用 Ubuntu Bash 脚本。Bash 用 yt-dlp 下载匿名可用的 360p 媒体，交由 FFmpeg 封装。Windows 为每次执行生成独立的远程目录，把 SCP 数据写入本机 .part 文件。SCP 成功且文件非空时，再移动到最终 MP4 路径。失败时清理 .part，批次继续处理其余条目~\cite{ref5}。
+
+原始实验记录显示，SCP 中断后重跑从头取回文件。配套实验在独立 HTTP/1.1 环境使用 Range 和 If-Range 检查同版本残片能否复用~\cite{ref6}。该实验说明条件续传机制，桌面缓存层的临时目录和命令行 SCP 仍按各自的提交策略工作。
+
+\subsection{源码启动与发布}
+
+Windows 和 Linux 的源码入口在用户目录建立 Python 环境，然后启动 app/main.py。Windows 安装版另用 C\# 启动器调用包内 pythonw.exe，Linux 发布包包含 Bash 启动入口和依赖引导文件。应用在用户数据目录用 QLockFile 拦住重复打开的实例。
+
+\newpage
+
+\section{验证与局限}
+
+在 Windows 的应用 Python 环境中直接调用仓库模块进行离线验证。使用合成选集响应、模拟媒体输出和临时目录，观察项目代码的处理结果。工作子进程、SQLite 和 DPAPI 使用本机真实组件。
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\captionof{table}{Windows 离线验收}
+\small
+\begin{tabularx}{\linewidth}{@{}Y{0.708}Y{1.028}Y{1.264}@{}}
+\toprule
+  \textbf{验证对象} & \textbf{输入或操作} & \textbf{观察结果} \\
+\midrule
+  视频引用与选集 & BV、P12、ep、非法 P0 及重复单集 & 合法引用解析正确，P0 被拒绝，单集按编号去重 \\
+  临时文件与失败清理 & 模拟写出成品及缺失成品 & 成功文件发布，缺失输出被拒绝，临时目录清理 \\
+  子进程回传 & 对已有成品再次执行缓存任务 & 返回原路径，saved=False，SHA-256 一致 \\
+  SQLite 与本机凭据 & 重复登记、删除及合成凭据存取 & 索引可重读，外部文件未删除，DPAPI 记录可读回并清除 \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+
+仓库的命令行验收另记录了一次真实下载与 SCP 取回，确认两端 MP4 均为 36,881,744 B，SHA-256 一致~\cite{ref5}。本文的桌面离线验证侧重应用控制流程，使用模拟媒体输出，覆盖范围包括提交和错误清理。实际账号权限、画质供应及多平台解码效果随运行环境和平台返回变化。队列保存在运行内存，程序重启后从 SQLite 恢复成品列表。
+
+\section{结论}
+
+该应用把网页选择转成可排队的下载任务，通过后台进程请求媒体，再将成功落盘的文件登记到本地缓存。代码中可追踪的三个核心环节是选集和会话归一化、任务消息回传、先发布成品再登记索引，它们使浏览、下载和文件管理形成可验证的完整流程。
+
+\begin{thebibliography}{9}
+\small
+
+\bibitem{ref1} bilibili-network 项目. 桌面应用源码. 提交 1a637ea, 2026. \href{https://github.com/u-wyh/bilibili-network/tree/1a637ea1cbfac51231bd80ab05c775f6a191a32f/app}{源码}
+
+\bibitem{ref2} Qt for Python. Signals and Slots. \href{https://doc.qt.io/qtforpython-6/tutorials/basictutorial/signals_and_slots.html}{文档}
+
+\bibitem{ref3} yt-dlp 项目. Format Selection. \href{https://github.com/yt-dlp/yt-dlp#format-selection}{文档}
+
+\bibitem{ref4} SQLite 项目. UPSERT. \href{https://www.sqlite.org/lang_upsert.html}{文档}
+
+\bibitem{ref5} bilibili-network 项目. 第二版下载计时与双路径取回. 实验 07, 2026. \href{https://github.com/u-wyh/bilibili-network/blob/1a637ea1cbfac51231bd80ab05c775f6a191a32f/docs/07-download-timing.md}{实验记录}
+
+\bibitem{ref6} bilibili-network 项目. HTTP 断点续传与 If-Range. 实验 09, 2026. \href{https://github.com/u-wyh/bilibili-network/blob/935c10c9eeca08fc88406814bbe742ef7d3893b6/docs/09-http-range-resume.md}{实验记录}
+
+\end{thebibliography}
+
+\end{document}

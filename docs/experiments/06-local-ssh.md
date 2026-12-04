@@ -1,6 +1,6 @@
 # 06 · 游戏本与 Ubuntu 的双向 SCP 对照
 
-2026-11-20（北京时间），在同一台 Windows 游戏本上比较 VirtualBox NAT 转发和 Host-Only 直连的上传、下载表现。下载方向对应 [PowerShell 下载工具](../download-bilibili.ps1) 从 Ubuntu 取回视频的步骤。本轮使用游戏本和 Ubuntu 虚拟机，路径证据可与[实验 04](04-ssh-transfer-paths.md)对照。
+2026-11-20（北京时间），在同一台 Windows 游戏本上比较 VirtualBox NAT 转发和 Host-Only 直连的上传、下载表现。下载方向对应 [PowerShell 下载工具](../../scripts/download/download-bilibili.ps1) 从 Ubuntu 取回视频的步骤。本轮使用游戏本和 Ubuntu 虚拟机，路径证据可与[实验 04](04-ssh-transfer-paths.md)对照。
 
 ## 路径
 

@@ -1,0 +1,199 @@
+% !TeX program = xelatex
+% Build: xelatex <file>.tex twice, or tectonic <file>.tex
+\documentclass[UTF8,a4paper,zihao=-4,fontset=fandol]{ctexart}
+
+\usepackage[left=25.5mm,right=25.5mm,top=24mm,bottom=23mm,footskip=12mm]{geometry}
+\usepackage{booktabs,tabularx,array,caption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks,unicode]{hyperref}
+
+% The arphic-ttf package supplies this embedded Chinese TrueType font.
+\setCJKmainfont[AutoFakeBold=2]{gbsn00lp.ttf}
+\setCJKfamilyfont{zhhei}[FakeBold=1.8,AutoFakeBold=2]{gbsn00lp.ttf}
+\setCJKsansfont[AutoFakeBold=2]{gbsn00lp.ttf}
+\setCJKmonofont{gbsn00lp.ttf}
+\XeTeXgenerateactualtext=1
+
+\definecolor{InkBlue}{HTML}{31536D}
+\definecolor{PaleBlue}{HTML}{E3EBF1}
+\definecolor{GridGray}{HTML}{CBD4DB}
+\renewcommand{\tablename}{表}
+\renewcommand{\figurename}{图}
+\renewcommand{\refname}{参考文献}
+\captionsetup{hypcap=false,font=small,labelfont=bf,textfont=bf,labelsep=quad,skip=6pt}
+\ctexset{
+  section = {format=\heiti\large\bfseries,beforeskip=10pt,afterskip=5pt,aftername=\quad},
+  subsection = {format=\heiti\normalsize\bfseries,beforeskip=7pt,afterskip=4pt,aftername=\quad}
+}
+\newcolumntype{Y}[1]{>{\hsize=#1\hsize\linewidth=\hsize\centering\arraybackslash}X}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{3pt plus 1pt}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.30}
+\linespread{1.16}
+\setlength{\emergencystretch}{2em}
+\raggedbottom
+\pagestyle{plain}
+
+\hypersetup{pdftitle={基于强 ETag 的 HTTP 断点续传实验研究}}
+
+\begin{document}
+
+\begin{center}
+  \vspace*{5mm}
+  {\heiti\bfseries\zihao{2} 基于强 ETag 的 HTTP 断点续传实验研究\par}
+  \vspace{5pt}
+  {\fontsize{12.5pt}{16pt}\selectfont\bfseries An Experimental Study of HTTP Range Resumption with Strong ETags\par}
+  \vspace{8pt}
+  {\small 作者\enspace\rule{38mm}{0.35pt}\qquad 单位\enspace\rule{38mm}{0.35pt}\par}
+  \vspace{5pt}
+\end{center}
+
+\begingroup\small
+
+\noindent\textbf{摘\quad 要}\quad 下载中断后，本地残片的长度能够确定续传起点，但同一 URL 上的文件可能已经更新。为检验强实体标签（ETag）对残片复用的作用，在隔离的 HTTP/1.1 环境中设置三组对照。各组均在收到 8 MiB 文件的前 2 MiB 后中断，随后分别从头重试、在文件未变时发起条件范围请求，以及在文件被等长新版本替换后发起相同请求。结果显示，文件未变时，服务器返回 206 和剩余 6 MiB，恢复响应正文较从头重试减少 25\%。文件更新后，服务器返回 200 和完整的新版本。三组成品均通过逐字节比较与 SHA-256 核验。实验表明，客户端可用强 ETag 约束残片的版本，并依据响应状态和字节范围决定是否拼接。\par
+
+\noindent\textbf{关键词}\quad HTTP 断点续传，字节范围请求，If-Range，强 ETag，数据完整性\par
+
+\noindent\textbf{Abstract}\quad A partial download provides a byte offset for resumption, while the representation at the same URL may change. This study compares three recovery cases in an isolated HTTP/1.1 environment. Each transfer is interrupted after 2 MiB of an 8 MiB file. The client then restarts the download, sends a conditional range request for the unchanged file, or sends the same request after an equal-length replacement. For the unchanged file, the server returns 206 and the remaining 6 MiB, a 25\% reduction in recovery response body size compared with restarting. After replacement, the server returns 200 and the entire new file. All three outputs pass byte-for-byte comparison and SHA-256 verification.\par
+
+\noindent\textbf{Keywords}\quad HTTP download resumption, byte range requests, If-Range, strong ETag, data integrity\par
+
+\endgroup
+
+\section{引言}
+
+下载在文件尚未接收完整时中断，客户端可以重新下载，也可以尝试保留已收到的前缀。保留前缀时，客户端需要确定后续数据的起点，并检查该前缀是否仍对应服务器当前提供的表示。资源更新可能保留原文件长度，因而 URL、断点位置和总长度相同仍不足以确认前缀可复用。
+
+RFC 9110 定义了结合 Range 与 If-Range 的条件请求，允许客户端在一次请求中取得同一表示的缺失范围，或在校验条件失配时取得当前完整表示~\cite{ref1}。本文以等长文件替换为控制条件，比较三种恢复情形的响应头、传输字节数与最终文件内容。
+
+\newpage
+
+\section{协议机制}
+
+Range 用于指定欲获取的字节区间。字节编号从 0 开始，若本地已有连续的前 k 个字节，则 Range 的起点为 k。If-Range 携带中断前响应中的强实体标签，服务端对其与当前所选表示的 ETag 进行强比较。条件满足且服务器处理该范围时，返回 206，并用 Content-Range 标出响应覆盖区间。条件失配时，服务端忽略 Range，本实验的正常 GET 路径因此返回 200 和完整表示~\cite{ref1}。
+
+TCP 重传负责在连接存续期间恢复字节流~\cite{ref2}。本文的恢复动作发生在首次 HTTP 响应提前结束之后，由客户端建立新连接并发起请求。此时客户端保存的文件残片属于应用状态，需要结合 HTTP 响应判断其能否与新收到的数据拼接。
+
+\section{实验设计}
+
+\subsection{环境与样本}
+
+实验于 2026 年 11 月 20 日在 Ubuntu 虚拟机内执行。Python 客户端和服务端分别运行在同一 Docker 内部网桥的两个容器中，服务端通过 HTTP/1.1 提供 GET /payload.bin。Windows 通过 SSH 协调实验。服务采用单段字节范围，客户端请求使用 identity 内容编码，三组恢复条件沿用同一 URL~\cite{ref3}。
+
+V1 为 8,388,608 B 的随机数据。复制 V1 后，对偏移 0、2,097,152 和 8,388,607 的三个字节逐一异或 0xFF，得到等长的 V2。偏移 0 位于残片内，可检验客户端是否误用旧前缀。偏移 2,097,152 是续传区间的首字节。服务端计算完整文件的 SHA-256 摘要~\cite{ref4}，再据此构造强 ETag~\cite{ref3}。
+
+\subsection{中断与恢复步骤}
+
+每组首次请求均读取 V1。服务端以 200 声明 8,388,608 B 的正文长度，实际发送 2,097,152 B 后关闭连接。客户端捕获 IncompleteRead，保存 2 MiB 残片及 V1 的 ETag。实验记录显示，三份残片均与 V1 前缀逐字节一致~\cite{ref3}。
+
+从头重试组直接发送 GET。文件未变组发送起点为 2,097,152 的 Range，并在 If-Range 中携带 V1 的标签。两组完成后，将服务端文件替换为 V2，文件已变组发送同一条件请求。恢复时，客户端记录状态码、ETag、Content-Range 和实际接收字节数，并核验成品的长度、SHA-256 及其与对应源文件的逐字节一致性~\cite{ref3}。
+
+\newpage
+
+\section{实验结果}
+
+三组恢复请求的状态和字节数见表 1。文件未变组的 206 响应覆盖偏移 2,097,152 至 8,388,607，与本地前缀连续。客户端核对强 ETag、范围起止位置、总长度和正文长度后完成拼接。文件已变组通过一次恢复请求收到完整 V2，并用完整响应生成成品~\cite{ref3}。
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\captionof{table}{三组恢复请求及响应结果}
+\small
+\begin{tabularx}{\linewidth}{@{}Y{0.868}Y{1.453}Y{0.660}Y{0.868}Y{1.075}Y{1.075}@{}}
+\toprule
+  \textbf{恢复组} & \textbf{Range / If-Range} & \textbf{状态码} & \textbf{响应 ETag} & \textbf{正文（B）} & \textbf{复用（B）} \\
+\midrule
+  从头重试 & 均未发送 & 200 & V1 & 8,388,608 & 0 \\
+  文件未变 & bytes=2097152- / V1 & 206 & V1 & 6,291,456 & 2,097,152 \\
+  文件已变 & bytes=2097152- / V1 & 200 & V2 & 8,388,608 & 0 \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+
+{\small\noindent 注　V1 和 V2 在表中代指对应的强 ETag。仅文件未变组返回 Content-Range，其值为 bytes 2097152-8388607/8388608。\par}
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\begin{tikzpicture}[x=1.32cm,y=0.66cm,font=\small]
+  \foreach \tick in {0,2,4,6,8} {
+    \draw[GridGray] (\tick,-0.45) -- (\tick,2.45);
+    \node[below] at (\tick,-0.48) {\tick};
+  }
+  \foreach \row/\rowlabel/\kept/\received in {
+    2/从头重试/0/8,
+    1/条件续传（文件未变）/2/6,
+    0/条件续传（文件已变）/0/8} {
+    \node[anchor=east,inner xsep=5pt] at (0,\row) {\rowlabel};
+    \ifnum\kept>0
+      \fill[PaleBlue] (0,\row-0.24) rectangle (\kept,\row+0.24);
+      \node at ({\kept/2},\row) {\kept};
+    \fi
+    \fill[InkBlue] (\kept,\row-0.24) rectangle ({\kept+\received},\row+0.24);
+    \node[text=white] at ({\kept+\received/2},\row) {\received};
+  }
+  \fill[PaleBlue] (1.15,2.76) rectangle (1.55,3.04);
+  \node[anchor=west] at (1.61,2.90) {复用残片};
+  \fill[InkBlue] (3.95,2.76) rectangle (4.35,3.04);
+  \node[anchor=west] at (4.41,2.90) {恢复响应正文};
+  \node[below] at (4,-1.03) {成品字节构成（MiB）};
+\end{tikzpicture}
+\captionof{figure}{各组复用残片与恢复响应正文的字节数}
+\end{minipage}
+\end{center}
+
+以恢复响应正文为统计口径，文件未变组少传 (8 \ensuremath{-} 6) / 8 = 25\%。计入首次收到的 2 MiB 后，从头重试累计接收 10 MiB，文件未变组累计接收 8 MiB，降幅为 20\%。两个比例均只计 HTTP 正文字节。
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\centering
+\captionof{table}{成品的 SHA-256 核验结果}
+\small
+\begin{tabularx}{\linewidth}{@{}Y{0.425}Y{0.811}Y{1.764}@{}}
+\toprule
+  \textbf{对应源文件} & \textbf{成品} & \textbf{SHA-256} \\
+\midrule
+  V1 & restart.bin、stable.bin & {\footnotesize\ttfamily\shortstack[c]{067546d91da1b07981c8797a9e38e84fee \\ 06b156d2f627e62438841c51eb1a0f}} \\
+  V2 & changed.bin & {\footnotesize\ttfamily\shortstack[c]{593ef11aafb0ed82115aa4ab584a1c0f3 \\ 1e4c9be823d9d1ef9f4d29cf42dace1}} \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+
+{\small\noindent 注　三份成品均为 8,388,608 B，与对应源文件的逐字节比较均通过~\cite{ref3}。\par}
+
+\newpage
+
+\section{讨论}
+
+\subsection{等长替换与拼接风险}
+
+V2 保持 URL 与总长度不变，同时修改位于残片内的第一个字节。从字节构造可推得，若将 V1 的前 2 MiB 与 V2 的后 6 MiB 直接相接，结果仍为 8 MiB，但第一个字节与 V2 不同，续传起点处的字节也与 V1 不同。这个混合文件与两个源版本都不一致。本实验的文件已变组通过强标签失配触发完整响应，避免了这种拼接。
+
+实验服务端将 SHA-256 用作版本标签的生成依据。HTTP 中的 ETag 由服务器定义，客户端应将其作为不透明的校验标识~\cite{ref1}。本研究另外计算成品摘要并逐字节比较，用于确认实验输出与预期源文件一致。
+
+\subsection{结果的适用范围}
+
+本实验采用固定文件大小、单一断点、单段字节范围和受控的 HTTP/1.1 服务。每个条件各记录一次，结果用于验证响应语义与内容一致性。正文节省量取决于中断位置及残片能否复用。实验未测量公网延迟、代理或 CDN 行为，也未设置文件变更后仅发送 Range 的独立对照组。混合文件的结果来自样本构造推导。
+
+\section{结论}
+
+在本实验的 8 MiB 文件与 2 MiB 断点条件下，强 ETag 匹配时，客户端通过 206 响应取回剩余的 6 MiB，恢复响应正文较从头重试减少 25\%。资源被等长的新版本替换后，原标签失配，服务端通过同一次恢复请求返回完整新版本。客户端可在确认响应版本、字节范围与本地残片相容后拼接，并在收到完整响应时以其作为成品。
+
+\begin{thebibliography}{9}
+\small
+
+\bibitem{ref1} FIELDING R, NOTTINGHAM M, RESCHKE J, eds. HTTP Semantics. RFC 9110, 2022. \href{https://doi.org/10.17487/RFC9110}{DOI}
+
+\bibitem{ref2} EDDY W, ed. Transmission Control Protocol (TCP). RFC 9293, 2022. \href{https://doi.org/10.17487/RFC9293}{DOI}
+
+\bibitem{ref3} bilibili-network 项目. HTTP 断点续传与 If-Range. 实验记录与复现脚本, 2026. 提交 935c10c. \href{https://github.com/u-wyh/bilibili-network/blob/935c10c9eeca08fc88406814bbe742ef7d3893b6/docs/09-http-range-resume.md}{实验记录}
+
+\bibitem{ref4} NIST. Secure Hash Standard (SHS). FIPS PUB 180-4, 2015. \href{https://doi.org/10.6028/NIST.FIPS.180-4}{DOI}
+
+\end{thebibliography}
+
+\end{document}

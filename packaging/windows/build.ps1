@@ -60,7 +60,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Offline') {
 if ($LASTEXITCODE -ne 0) { throw 'The bundled Python could not import the application.' }
 
 Copy-Item -LiteralPath (Join-Path $repo 'packaging/portable-readme.txt') -Destination (Join-Path $bundle 'README.txt')
-Copy-Item -LiteralPath (Join-Path $repo 'DISCLAIMER.md') -Destination $bundle
+Copy-Item -LiteralPath (Join-Path $repo 'docs/DISCLAIMER.md') -Destination $bundle
 & tar.exe -a -cf $zip -C $stage 'Bilibili-Download'
 if ($LASTEXITCODE -ne 0) { throw 'Could not create the portable ZIP.' }
 Write-Output "BUNDLE=$bundle"
