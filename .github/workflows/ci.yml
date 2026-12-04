@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+      - name: Check Python and Bash syntax
+        shell: bash
+        run: |
+          python -m compileall -q app packaging
+          for script in scripts/*/*.sh packaging/linux/*.sh; do
+            bash -n "$script"
+          done
+      - name: Check command-line help
+        shell: bash
+        run: bash scripts/download/download-bilibili.sh --help
+      - name: Check Linux archive layout
+        shell: bash
+        run: |
+          fixture="$(mktemp -d)"
+          touch "$fixture/pip.whl"
+          bash packaging/linux/build.sh "$fixture/dist" "$fixture/pip.whl"
+          tar -xzf "$fixture/dist/bilibili-cache-linux-x64.tar.gz" -C "$fixture"
+          bundle="$fixture/Bilibili-Download"
+          for file in Bilibili-Download.sh download-bilibili.sh app/main.py bootstrap/pip.whl; do
+            test -f "$bundle/$file"
+          done
+          cmp docs/DISCLAIMER.md "$bundle/DISCLAIMER.md"
+
+  windows:
+    name: Windows checks
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check PowerShell syntax
+        shell: powershell
+        run: |
+          Get-ChildItem -Path scripts, packaging -Recurse -File -Filter '*.ps1' | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+                $_.FullName, [ref]$tokens, [ref]$errors
+            )
+            if ($errors) {
+                throw ($errors | Out-String)
+            }
+          }
+      - name: Check that the CLI preserves existing files
+        shell: powershell
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'bilibili-cli-check'
+          New-Item -ItemType Directory -Path $directory | Out-Null
+          $file = Join-Path $directory 'BV1Fb4111732_p1.mp4'
+          Set-Content -LiteralPath $file -Value 'CI fixture'
+          $originalHash = (Get-FileHash -LiteralPath $file).Hash
+          & powershell.exe -NoProfile -File .\scripts\download\download-bilibili.ps1 BV1Fb4111732 -OutputDirectory $directory
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $file).Hash -ne $originalHash) {
+              throw 'The command did not preserve the existing output file.'
+          }
