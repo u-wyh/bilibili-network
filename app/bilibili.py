@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import stat
 from copy import copy
 from dataclasses import dataclass
 from http.cookiejar import CookieJar
@@ -54,7 +55,7 @@ def video_reference(value):
     match = re.fullmatch(r"/video/(" + BV_PATTERN.pattern + r")/?", link.path)
     if not match:
         return None
-    part = parse_qs(link.query).get("p", ["1"])[0]
+    part = parse_qs(link.query, keep_blank_values=True).get("p", ["1"])[0]
     if not re.fullmatch(r"[0-9]{1,4}", part) or int(part) < 1:
         return None
     return match[1], int(part)
@@ -211,6 +212,16 @@ def ffmpeg_path():
     return str(target)
 
 
+def _has_cached_file(path):
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(entry.st_mode) or not entry.st_size:
+        raise AppError("缓存目标已存在，但不是非空的普通文件。请检查同名文件或选择其他保存目录。")
+    return True
+
+
 def download(bvid, part, quality, destination, login, progress, on_title=None):
     url = video_url(bvid, part)
     is_episode = bool(EPISODE_PATTERN.fullmatch(bvid))
@@ -218,7 +229,7 @@ def download(bvid, part, quality, destination, login, progress, on_title=None):
     tag = f"{height}p" if height else ("auto-account" if login else "auto-guest")
     stem = bvid if is_episode else f"{bvid}_p{part}"
     target = destination / f"{stem}_{tag}.mp4"
-    if target.exists():
+    if _has_cached_file(target):
         return target, False
     cookies = []
     if login:
@@ -297,5 +308,7 @@ def download(bvid, part, quality, destination, login, progress, on_title=None):
             else:
                 os.link(staged, target)
         except FileExistsError:
-            return target, False
+            if _has_cached_file(target):
+                return target, False
+            raise AppError("缓存目标刚刚被修改，请重试。") from None
     return target, True
