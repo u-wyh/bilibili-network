@@ -54,7 +54,7 @@ def video_reference(value):
     match = re.fullmatch(r"/video/(" + BV_PATTERN.pattern + r")/?", link.path)
     if not match:
         return None
-    part = parse_qs(link.query).get("p", ["1"])[0]
+    part = parse_qs(link.query, keep_blank_values=True).get("p", ["1"])[0]
     if not re.fullmatch(r"[0-9]{1,4}", part) or int(part) < 1:
         return None
     return match[1], int(part)
